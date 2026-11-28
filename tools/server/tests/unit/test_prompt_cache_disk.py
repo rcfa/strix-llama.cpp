@@ -425,3 +425,35 @@ def test_disk_cache_restored_checkpoints_follow_ctx_checkpoints_ram(tmp_path, ra
     timings = completion(server, LONG_PROMPT + "And so the knight returned home, tired but happy, to rest at last.")
     assert timings["cache_n"] > 0  # the slot continued from the disk entry
     assert (ckpt_files(server, ckpt_dir) > 0) == written
+
+
+# a prompt whose context checkpoints are in --ctx-checkpoints-dir files goes into its disk entry with those
+# checkpoints copied in full, so the entry must be sized by the checkpoints' state, not by the RAM they hold
+# (2026-11-28: an entry sized by RAM was overrun by the copied checkpoint files, which wrote into the neighbouring
+# mapping - another disk entry - before GGML_ASSERT(offset == state_size_new) stopped the server)
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs /proc/<pid>/fd")
+def test_disk_cache_saves_written_checkpoints(tmp_path):
+    cache_dir = tmp_path / "cache"
+    ckpt_dir = tmp_path / "ckpt"
+    cache_dir.mkdir()
+    ckpt_dir.mkdir()
+
+    server = make_server()
+    server.cache_ram = 0
+    server.cache_dir = str(cache_dir)
+    server.cache_dir_max = 256
+    server.ctx_checkpoints_dir = str(ckpt_dir)
+    server.ctx_checkpoints_ram = 0
+    server.start()
+    completion(server, LONG_PROMPT, 0)
+    assert ckpt_files(server, ckpt_dir) > 0  # the prompt's checkpoints are in files, not in RAM
+
+    completion(server, "This prompt moves the first prompt into the disk cache.", 1)
+    metas = cache_meta_files(cache_dir)
+    assert metas and all(meta_checkpoint_count(path) > 0 for path in metas)
+    server.stop()
+
+    # the entry restores, checkpoints included: a longer prompt continues from it
+    server.start()
+    timings = completion(server, LONG_PROMPT + "And so the knight returned home, tired but happy, to rest at last.")
+    assert timings["cache_n"] > 0

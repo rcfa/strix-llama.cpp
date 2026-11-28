@@ -871,10 +871,11 @@ server_prompt_cache_state * server_prompt_cache::alloc(const server_prompt & pro
     }
 
     // calculate checkpoints size to see if it will fit with the prompt
-    // --cache-ram counts memory, as server_prompt_cache_state::size() does: a written checkpoint holds its state in a file
+    // --cache-ram counts memory, as server_prompt_cache_state::size() does: a written checkpoint holds its state in a file.
+    // A disk entry copies every checkpoint into its own file, written ones too, so it is sized by their full state
     size_t checkpoints_size = 0;
     for (const auto & ckpt : prompt.checkpoints) {
-        checkpoints_size += ckpt->size_mem();
+        checkpoints_size += cache_dir.empty() ? ckpt->size_mem() : ckpt->size();
     }
 
     const size_t state_size_new = state_size_tgt + state_size_dft + checkpoints_size;
